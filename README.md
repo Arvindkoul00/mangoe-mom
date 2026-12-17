@@ -1,106 +1,105 @@
-<p align="center">
-  <img src="branding/mangoe-mom-icon.png" width="128" alt="Mangoe MOM icon" />
-</p>
+# Handy on Ubuntu 26.04 GNOME Wayland
 
-# Mangoe MOM
+Tested on Ubuntu 26.04.1 LTS, GNOME Wayland, Handy 0.9.8.
 
-**Mangoe MOM** is a free, offline, cross-platform speech-to-text desktop app.
-Press a shortcut, speak, and your words are typed into whatever app you're in —
-all transcription happens locally on your computer; audio is never uploaded.
+The fix is to use `ydotool` for typing and `handy_keys` for shortcuts.
 
-Mangoe MOM is a rebranded fork of [Handy](https://github.com/cjpais/handy) by
-CJ Pais (MIT licensed). See [Credits](#credits).
+_Note: Run commands one by one in terminal_
 
-## How it works
-
-1. **Press** a configurable keyboard shortcut to start/stop recording (or hold it for push-to-talk).
-2. **Speak** — Silero VAD filters out silence.
-3. **Release** — a local model (Whisper, Parakeet, Moonshine, SenseVoice, Canary, …) transcribes your speech.
-4. **Get** the text pasted straight into the app you were using.
-
-## Tech stack
-
-- **Desktop shell:** [Tauri 2](https://tauri.app) (Rust backend + React/TypeScript/Tailwind frontend)
-- **Speech recognition:** `transcribe-cpp` (ggml/GGUF models, GPU via Metal/Vulkan)
-- **VAD:** Silero VAD v6
-- **Audio:** `handy-recorder`, `rodio`
-
-## Quick start (development)
-
-Prerequisites: [Rust](https://rustup.rs/) (stable), [Bun](https://bun.sh/),
-CMake and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for
-your OS. Full per-platform details are in [BUILD.md](BUILD.md).
+## 1. Check Wayland and uinput
 
 ```bash
-bun install
+echo "$XDG_SESSION_TYPE"
+id
+ls -l /dev/uinput
+grep -R 'uinput' /etc/udev/rules.d /usr/lib/udev/rules.d 2>/dev/null
+```
+
+You should be using `Wayland`, be in the `input` group, and have `/dev/uinput` owned by `root:input` with mode `0660`. Ubuntu provides the required udev rule in `80-uinput.rules`.
+
+If you are not in `input`:
+
+```bash
+sudo usermod -aG input "$USER"
+```
+
+Log out, back in — **and check the user manager**, because with autologin it survives logout and spawns every new session with the old group list, so logging out and back in is not enough:
+
+```bash
+# was the manager started before the group change?
+ps -o pid,lstart -p "$(systemctl show --property=MainPID --value user@$(id -u))"
+
+# if it predates the change (or the group is still missing after re-login):
+sudo systemctl restart user@$(id -u)
+```
+
+A reboot also works. Restart Handy afterwards.
+
+## 2. Install and test ydotool
+
+```bash
+sudo apt install ydotool
+systemctl --user start ydotool
+systemctl --user status ydotool --no-pager
+ydotool type "HELLO FROM YDOTOOL"
+```
+
+The service should show `active (running)` and the test should type into the focused application.
+
+## 3. Configure Handy
+
+Edit Handy's settings with:
+
+```bash
+sed -i 's/"typing_tool": "auto"/"typing_tool": "ydotool"/' ~/.local/share/com.pais.handy/settings_store.json
+sed -i 's/"keyboard_implementation": "tauri"/"keyboard_implementation": "handy_keys"/' ~/.local/share/com.pais.handy/settings_store.json
+```
+
+Restart Handy:
+
+```bash
+pkill handy
+handy --start-hidden &
+```
+
+Check the Handy log for:
+
+```text
+handy-keys manager thread started
+handy-keys shortcuts initialized
+```
+
+Then use your existing Handy shortcut and test dictation.
+
+## 4. Hide the overlay
+
+On GNOME, the overlay is a regular window that can take the focus, so nothing is pasted. Set **Overlay** to **None**.
+
+## 5. Install wl-clipboard
+
+Handy uses `wl-copy` on Wayland when it is installed:
+
+```bash
+sudo apt install wl-clipboard
+```
+
+## 6. Non-QWERTY keyboard layouts
+
+`ydotool` sends physical keys, so the built-in paste methods fail on layouts such as bépo or Dvorak: Ctrl+V presses the QWERTY `V` key, and Shift+Insert breaks while a modifier of your shortcut is still held.
+
+Use an external script instead: it presses Ctrl and the key that types `v` on your layout, `KEY_U` (22) on bépo or `KEY_DOT` (52) on Dvorak (codes in `/usr/include/linux/input-event-codes.h`).
+
+Create `~/.local/bin/handy-paste`, here for bépo:
+
+```sh
+#!/bin/sh
+printf '%s' "$1" | wl-copy
+sleep 0.1
+ydotool key 29:1 22:1 22:0 29:0
 ```
 
 ```bash
-mkdir -p src-tauri/resources/models
-curl -L -o src-tauri/resources/models/silero-vad-v6.2-F32.gguf https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/main/silero-vad-v6.2-F32.gguf
+chmod +x ~/.local/bin/handy-paste
 ```
 
-```bash
-bun run tauri dev
-```
-
-Build installers for your current platform:
-
-```bash
-bun run tauri build
-```
-
-## CLI
-
-```bash
-mangoe-mom --toggle-transcription   # start/stop recording on the running instance
-mangoe-mom --cancel                 # cancel the current operation
-mangoe-mom --start-hidden           # launch without showing the window
-mangoe-mom --no-tray                # launch without a tray icon
-mangoe-mom --debug                  # verbose logging
-```
-
-## Branding
-
-| What                 | Where                                                                                                              |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| App name / bundle id | `src-tauri/tauri.conf.json` (`Mangoe MOM`, `com.mangoe.mom`)                                                       |
-| App icon source      | `branding/mangoe-mom-icon.svg` → regenerate with `bunx tauri icon branding/mangoe-mom-icon.png -o src-tauri/icons` |
-| Tray icon source     | `branding/mangoe-mom-tray.svg` (PNGs in `src-tauri/resources/`)                                                    |
-| Brand colors         | `src/styles/theme.css` (`--*-color-logo-primary`, mango orange)                                                    |
-| Wordmark / glyph     | `src/components/icons/MangoeTextLogo.tsx`, `MangoeGlyph.tsx`                                                       |
-
-## Releases & auto-update
-
-Auto-update points at this repository's GitHub Releases
-(`src-tauri/tauri.conf.json` → `plugins.updater`). Before publishing signed
-updates you must generate **your own** updater key pair and replace the
-`pubkey` there:
-
-```bash
-bunx tauri signer generate -w ~/.tauri/mangoe-mom.key
-```
-
-Then set `bundle.createUpdaterArtifacts` back to `true` and provide
-`TAURI_SIGNING_PRIVATE_KEY` when building. Windows code signing and the
-upstream CI workflows were intentionally removed; add your own as needed.
-
-## Troubleshooting
-
-Platform notes (Linux/Wayland, macOS permissions, Windows admin apps, manual
-model installation, etc.) are inherited from upstream — see
-[docs/UPSTREAM_HANDY_README.md](docs/UPSTREAM_HANDY_README.md). Wherever it
-says "Handy", read "Mangoe MOM" (environment variables keep the `HANDY_`
-prefix).
-
-## Credits
-
-Mangoe MOM is based on [Handy](https://github.com/cjpais/handy)
-(upstream commit `da0efb5`), © 2025 CJ Pais, released under the MIT License.
-Speech models are downloaded from the upstream Handy model hosting / Hugging
-Face. If you find this useful, consider
-[supporting the original project](https://handy.computer/donate).
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+Set **Paste Method** to **External Script** with this path.
