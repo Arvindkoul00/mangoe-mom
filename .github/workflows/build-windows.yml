@@ -39,7 +39,8 @@ jobs:
         shell: pwsh
         working-directory: .
         run: |
-          if (-not (Test-Path mangoe-mom.zip)) { throw "Upload mangoe-mom.zip to the top of the repository first." }
+          if (Test-Path "mangoe-mom (2).zip") { Copy-Item "mangoe-mom (2).zip" mangoe-mom.zip }
+          if (-not (Test-Path mangoe-mom.zip)) { throw "Upload mangoe-mom.zip (or 'mangoe-mom (2).zip') to the top of the repository first." }
           Expand-Archive -Path mangoe-mom.zip -DestinationPath build-src -Force
           if (-not (Test-Path build-src/mangoe-mom/package.json)) { throw "mangoe-mom.zip does not contain a mangoe-mom folder with package.json" }
 
